@@ -1,0 +1,59 @@
+# Local dev stack: Postgres + the shortener (app) + the analytics service. Start with:  docker compose up -d --build
+# Stage 1 added the app itself to this file (see the "app" service below).
+# Want to run the app from your IDE instead? Start only the DB: docker compose up -d postgres
+services:
+  postgres:
+    image: postgres:17-alpine   # pinned version: "latest" changes under you without warning
+    environment:
+      POSTGRES_DB: shortener
+      POSTGRES_USER: shortener
+      POSTGRES_PASSWORD: shortener   # dev only. Real secrets never go in git (Stage 3/7)
+    ports:
+      - "127.0.0.1:5432:5432"        # bind to localhost only, not every interface on this machine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Scripts here run once, on first start with an empty volume: they create the analytics DB.
+      - ./db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shortener"]
+      interval: 5s
+      retries: 10
+  app:
+    build: ./app                     # build the image from app/Dockerfile (--build forces a rebuild)
+    # Name the built image explicitly. Without this, Compose tags it "opslab-app:latest".
+    # Stage 2 (CI) will replace "dev" with the git commit SHA, so every image is traceable.
+    image: opslab-app:dev
+    depends_on:
+      postgres:
+        # Plain depends_on only waits for the container to START, not for Postgres to
+        # accept connections. This waits for the healthcheck above to pass first.
+        condition: service_healthy
+    environment:
+      # "postgres" here is the SERVICE NAME, resolved by Compose's built-in DNS on the
+      # private network it creates for this project. Inside a container, "localhost"
+      # means the container itself, so the default from application.properties would fail.
+      DB_URL: jdbc:postgresql://postgres:5432/shortener
+      DB_USER: shortener
+      DB_PASSWORD: shortener         # dev only, same caveat as above
+      # Services find each other by name on Compose's private network.
+      ANALYTICS_URL: http://analytics:8081
+    ports:
+      - "127.0.0.1:8080:8080"        # host:container. Localhost only, as for Postgres
+    # NOTE: no depends_on analytics, on purpose. The shortener must work even when
+    # analytics is down (graceful degradation). Try: docker compose stop analytics
+
+  analytics:
+    build: ./analytics
+    image: opslab-analytics:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Same Postgres container, but its OWN database and user (see db-init/).
+      DB_URL: jdbc:postgresql://postgres:5432/analytics
+      DB_USER: analytics
+      DB_PASSWORD: analytics         # dev only
+    ports:
+      - "127.0.0.1:8081:8081"        # dashboard at http://localhost:8081
+volumes:
+  pgdata:

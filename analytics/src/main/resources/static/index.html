@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>opslab · analytics</title>
+<!-- Small dashboard for the analytics service. It reads /api/stats and draws simple bar charts. -->
+<style>
+  :root { --bg:#0e1015; --panel:#161920; --line:#2b2f3a; --fg:#e8e6e1; --muted:#7b808c; --bar:#2dd4bf; --bar2:#a78bfa; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; }
+  header { padding:22px 32px 8px; display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:12px; }
+  h1 { font-family:Georgia,serif; font-weight:normal; font-size:28px; margin:0; }
+  .sub { color:var(--muted); font-size:14px; margin:6px 0 0; }
+  select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:inherit; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; padding:16px 32px 32px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+  .card.wide { grid-column:1/-1; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 14px; font-weight:600; }
+  .big { font-family:Georgia,serif; font-size:44px; }
+  .row { display:grid; grid-template-columns:110px 1fr 48px; align-items:center; gap:10px; margin:7px 0; font-size:14px; }
+  .row .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .track { height:10px; background:var(--line); border-radius:5px; overflow:hidden; }
+  .row .fill { height:100%; background:var(--bar); border-radius:5px; }
+  .row .n { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .days { display:flex; align-items:flex-end; gap:6px; height:150px; padding-top:8px; }
+  .day { flex:1; display:flex; flex-direction:column; align-items:center; gap:6px; height:100%; justify-content:flex-end; }
+  .day .col { width:100%; max-width:46px; background:var(--bar2); border-radius:5px 5px 0 0; min-height:2px; }
+  .day span { font-size:11px; color:var(--muted); }
+  .empty { color:var(--muted); font-size:14px; }
+  .error { color:#f87171; }
+  a { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>opslab: click analytics</h1>
+    <p class="sub">Clicks on short links, reported by the shortener service. No IP addresses are stored.</p>
+  </div>
+  <label class="sub">Period
+    <select id="days"><option value="1">last 24 hours</option><option value="7" selected>last 7 days</option><option value="30">last 30 days</option></select>
+  </label>
+</header>
+<main>
+  <div class="card"><h2>Total clicks</h2><div class="big" id="total">…</div></div>
+  <div class="card wide"><h2>Clicks per day</h2><div id="perDay" class="days"></div></div>
+  <div class="card"><h2>Browsers</h2><div id="browsers"></div></div>
+  <div class="card"><h2>Devices</h2><div id="devices"></div></div>
+  <div class="card"><h2>Top referrers</h2><div id="referrers"></div></div>
+  <div class="card"><h2>Top links</h2><div id="topLinks"></div></div>
+</main>
+<script>
+// Build bars with textContent (never innerHTML) so data from users can't inject HTML. (security)
+function bars(id, data) {
+  const box = document.getElementById(id), entries = Object.entries(data);
+  if (!entries.length) { box.innerHTML = '<p class="empty">No clicks yet.</p>'; return; }
+  const max = Math.max(...entries.map(e => e[1]));
+  box.replaceChildren(...entries.map(([name, n]) => {
+    const row = document.createElement("div"); row.className = "row";
+    const label = document.createElement("span"); label.className = "name"; label.textContent = name; label.title = name;
+    const track = document.createElement("div"); track.className = "track";
+    const fill = document.createElement("div"); fill.className = "fill"; fill.style.width = (n / max * 100) + "%";
+    track.append(fill);
+    const count = document.createElement("span"); count.className = "n"; count.textContent = n;
+    row.append(label, track, count); return row;
+  }));
+}
+
+function perDay(data, days) {
+  // Fill in days with zero clicks, so the chart has no gaps.
+  const out = [], today = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today); d.setUTCDate(d.getUTCDate() - i);
+    const key = d.toISOString().slice(0, 10); out.push([key, data[key] || 0]);
+  }
+  const max = Math.max(1, ...out.map(e => e[1])), box = document.getElementById("perDay");
+  box.replaceChildren(...out.map(([day, n]) => {
+    const col = document.createElement("div"); col.className = "day";
+    const bar = document.createElement("div"); bar.className = "col"; bar.style.height = (n / max * 85) + "%"; bar.title = `${day}: ${n} clicks`;
+    const lbl = document.createElement("span"); lbl.textContent = days > 10 ? day.slice(8) : day.slice(5);
+    col.append(bar, lbl); return col;
+  }));
+}
+
+async function load() {
+  const days = +document.getElementById("days").value;
+  try {
+    const res = await fetch(`/api/stats?days=${days}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const s = await res.json();
+    document.getElementById("total").textContent = s.totalClicks;
+    perDay(s.perDay, Math.max(days, 2));
+    bars("browsers", s.browsers); bars("devices", s.devices);
+    bars("referrers", s.referrers); bars("topLinks", s.topLinks);
+  } catch (e) {
+    document.getElementById("total").innerHTML = `<span class="error">Can't load stats</span>`;
+  }
+}
+document.getElementById("days").addEventListener("change", load);
+load();
+setInterval(load, 10000); // refresh every 10 seconds
+</script>
+</body>
+</html>

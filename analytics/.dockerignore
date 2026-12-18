@@ -1,0 +1,40 @@
+# Everything in app/ is sent to the Docker daemon as the "build context" before the
+# build starts. Excluding junk makes builds faster and keeps the cache stable
+# (a changed file in the context can invalidate a COPY layer even if you never use it).
+# It also keeps secrets and local state out of images by accident.
+
+# Build output: the image builds its own jar. A stale local target/ must never leak in.
+target/
+build/
+
+# Maven wrapper jar is downloaded on demand ("only-script" wrapper); not needed.
+.mvn/wrapper/maven-wrapper.jar
+
+# IDE and OS files
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+.apt_generated
+.sts4-cache
+.DS_Store
+
+# VCS and docker files themselves (changing the Dockerfile should not bust the COPY src cache)
+.git/
+.gitignore
+.gitattributes
+Dockerfile
+.dockerignore
+
+# Windows wrapper script, unused in a Linux build
+mvnw.cmd
+
+# Local env files may hold secrets
+.env
+*.env
+HELP.md
