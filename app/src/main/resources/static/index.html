@@ -69,6 +69,15 @@
   dialog button { margin-top: 22px; background: none; color: var(--fg); border: 1px solid var(--line);
                   border-radius: 8px; padding: 7px 16px; cursor: pointer; font: inherit; }
   dialog button:hover { border-color: var(--amber); color: var(--amber); }
+  .learned { max-width: 1280px; margin: 18px auto 0; padding: 26px 32px 48px; border-top: 1px solid var(--line); }
+  .learned h2 { font-family: Georgia, serif; font-weight: normal; font-size: 24px; margin: 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 18px; }
+  .card { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 12px;
+          padding: 14px 16px; cursor: pointer; font: inherit; }
+  .card:hover, .card:focus-visible { border-color: var(--amber); outline: none; }
+  .card .area { display: block; font-family: ui-monospace, monospace; font-size: 11px; color: var(--teal); }
+  .card .name { display: block; font-family: Georgia, serif; font-size: 17px; margin: 6px 0 4px; }
+  .card .short { display: block; font-size: 13px; line-height: 1.45; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -81,6 +90,11 @@
 </header>
 <main><svg id="diagram" viewBox="0 0 1200 735" role="img" aria-label="Architecture diagram"></svg></main>
 <footer id="steps"></footer>
+<section class="learned">
+  <h2>What I learned</h2>
+  <p class="sub"><span id="learned-count"></span> topics so far. Click a card for the explanation and what we did in opslab.</p>
+  <div id="cards" class="cards"></div>
+</section>
 
 <dialog id="info">
   <span id="info-badge" class="badge"></span>
@@ -104,7 +118,7 @@ const STEPS = {
   5: "Monitoring & scaling",
   6: "Cloud",
 };
-const CURRENT_STEP = 2;
+const CURRENT_STEP = 3;
 
 // ---------------------------------------------------------------------------
 // Icons: simple line drawings, centred on (0,0).
@@ -248,6 +262,63 @@ const COMPONENTS = [
            "Hide /actuator/metrics from the public (security finding #2)"] },
 ];
 
+// ---------------------------------------------------------------------------
+// Topics learned so far (the cards under the diagram).
+// ADD ONE HERE after each lesson: short = one line on the card, what + did = the popup.
+// ---------------------------------------------------------------------------
+const LEARNED = [
+  { area: "docker", name: "Images & layers", short: "Why the order of lines in a Dockerfile matters.",
+    what: "A Dockerfile is a recipe, an image is the finished package, and a container is that package running. Each step is saved as a layer. On a rebuild, Docker reuses every layer until the first change.",
+    did: ["Copy pom.xml and download libraries first, copy the code after: a code change skips the download",
+          "Two stages: build with the JDK and Maven, ship only the JRE and the app",
+          "Decided to build inside Docker, so every machine uses the same tools"] },
+  { area: "networking", name: "Ports & networks", short: "Who opens the door, and who may reach it.",
+    what: "The app listens on a port inside its container. Docker decides whether the outside can reach it, by publishing the port. Containers on the same private network find each other by name.",
+    did: ["The shortener listens on 8080, analytics on 8081",
+          "Ports are published on 127.0.0.1 only, so other machines can't connect",
+          "The shortener calls http://analytics:8081 over the private network"] },
+  { area: "docker", name: "Containers & volumes", short: "Containers are disposable, data is not.",
+    what: "Files written inside a container disappear when it is deleted. A volume lives outside the container, so the data stays.",
+    did: ["Wrote a file in a container: it survived stop/start and was gone after a recreate",
+          "Deleted all the containers: the links were still there, thanks to the pgdata volume",
+          "Learned the dangerous one: docker compose down -v deletes the data too"] },
+  { area: "debugging", name: "Finding what broke", short: "Five questions to ask a broken container.",
+    what: "Go in order: is it running (ps), what did it say (logs), what is inside (exec), how is it configured (inspect), is it short on resources (stats). Then ask what changed.",
+    did: ["Solved incident #001: the analytics dashboard was down",
+          "The logs showed a rejected password, and the cause was a hidden compose.override.yaml",
+          "Fixed it, and the short links worked the whole time"] },
+  { area: "docker", name: "Restart policies", short: "What happens after a crash or a reboot.",
+    what: "A restart policy tells Docker whether to start a container again when it stops. The default is to do nothing.",
+    did: ["Stopped analytics from the inside: it stayed down, and the short links kept working",
+          "Saw it for real: after a PC reboot, all 3 containers were down",
+          "Kept the default for now. Kubernetes will restart containers in step 4"] },
+  { area: "docker", name: "Memory limits", short: "Stop one app from using the whole machine.",
+    what: "Without a limit, a container can use all the memory of the machine. With one, Linux kills the container if it goes over (OOMKilled, exit code 137).",
+    did: ["Measured first: the shortener used 373 MB, and Java's heap could grow to about 23 GB",
+          "Ran a test copy with a 512 MB limit: healthy, using 224 MB",
+          "Left the real limits for Kubernetes in step 4"] },
+  { area: "system design", name: "Microservices", short: "Two services that can fail separately.",
+    what: "Small services with one job each can be deployed and fixed separately. The price is that they talk over a network, and the other side may be down.",
+    did: ["Added analytics as a second service, called over HTTP",
+          "Graceful degradation: if analytics is down, redirects still work",
+          "Measured the cost: clicks during an outage are lost (4 hits, 3 recorded). A queue fixes this in step 5"] },
+  { area: "system design", name: "A database per service", short: "Each service owns its data.",
+    what: "If two services share tables, a change in one can break the other. So each service gets its own database and user, and asks the other service for data instead of reading its tables.",
+    did: ["One Postgres container with two databases and two users",
+          "REVOKE CONNECT keeps other users out of the analytics database",
+          "Learned that init scripts run only when the volume is empty"] },
+  { area: "security", name: "SSH keys & GitHub", short: "Logging in without sending a password.",
+    what: "A key pair: the private key stays on the PC, the public key goes to GitHub. GitHub can check that you hold the private key without ever seeing it.",
+    did: ["Created an ed25519 key with a passphrase, kept unlocked by ssh-agent",
+          "Checked GitHub's fingerprint before trusting it",
+          "Searched for secrets before making the repo public"] },
+  { area: "ai", name: "Working with AI agents", short: "Clear instructions, then check the work.",
+    what: "An agent knows only what you tell it. Give each one a clear task, let only one of them change files, and check the result instead of trusting the word 'done'.",
+    did: ["Three agents in parallel: one built the Docker image, one reviewed security, one planned CI",
+          "Re-ran the builder's checks before accepting its work",
+          "Found a detail in the security review that was only partly right"] },
+];
+
 // Network areas, drawn as dashed boxes. Click the label to learn about them.
 const ZONES = [
   { id: "cloud", label: "cloud (step 6)", x: 290, y: 138, w: 880, h: 582, step: 6, built: false, cls: "cloud",
@@ -342,17 +413,29 @@ if (reduce) place(0); else (function tick(t) { place(t); requestAnimationFrame(t
 
 // Popup.
 const dlg = document.getElementById("info");
-function openInfo(item) {
-  const badge = document.getElementById("info-badge");
-  badge.className = `badge ${item.built ? "built" : "planned"}`;
-  badge.textContent = item.built ? `✓ built in step ${item.step}: ${STEPS[item.step]}`
-                                 : `planned for step ${item.step}: ${STEPS[item.step]}`;
-  document.getElementById("info-title").textContent = item.label;
-  document.getElementById("info-what").textContent = item.what;
-  document.getElementById("info-list-title").textContent = item.built ? "What we did in this project" : "What we'll do";
-  const ul = document.getElementById("info-list");
-  ul.replaceChildren(...(item.built ? item.done : item.plan).map(s => { const li = document.createElement("li"); li.textContent = s; return li; }));
+function showPopup({ badge, badgeClass, title, what, listTitle, list }) {
+  const b = document.getElementById("info-badge");
+  b.className = `badge ${badgeClass}`;
+  b.textContent = badge;
+  document.getElementById("info-title").textContent = title;
+  document.getElementById("info-what").textContent = what;
+  document.getElementById("info-list-title").textContent = listTitle;
+  document.getElementById("info-list").replaceChildren(
+    ...list.map(t => { const li = document.createElement("li"); li.textContent = t; return li; }));
   dlg.showModal();
+}
+function openInfo(item) { // a part of the diagram
+  showPopup({
+    badge: item.built ? `✓ built in step ${item.step}: ${STEPS[item.step]}` : `planned for step ${item.step}: ${STEPS[item.step]}`,
+    badgeClass: item.built ? "built" : "planned",
+    title: item.label, what: item.what,
+    listTitle: item.built ? "What we did in this project" : "What we'll do",
+    list: item.built ? item.done : item.plan,
+  });
+}
+function openTopic(t) { // a "What I learned" card
+  showPopup({ badge: `✓ learned: ${t.area}`, badgeClass: "built", title: t.name, what: t.what,
+              listTitle: "What we did in this project", list: t.did });
 }
 dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); }); // click outside closes
 
@@ -365,6 +448,18 @@ document.getElementById("steps").replaceChildren(...Object.entries(STEPS).map(([
   s.className = "chip " + (n < CURRENT_STEP ? "done" : n == CURRENT_STEP ? "now" : "");
   s.textContent = `${n < CURRENT_STEP ? "✓" : n} ${name}`;
   return s;
+}));
+
+// "What I learned" cards.
+document.getElementById("learned-count").textContent = LEARNED.length;
+document.getElementById("cards").replaceChildren(...LEARNED.map(t => {
+  const card = document.createElement("button");
+  card.type = "button"; card.className = "card";
+  card.append(...["area", "name", "short"].map(k => {
+    const e = document.createElement("span"); e.className = k; e.textContent = t[k]; return e;
+  }));
+  card.addEventListener("click", () => openTopic(t));
+  return card;
 }));
 </script>
 </body>

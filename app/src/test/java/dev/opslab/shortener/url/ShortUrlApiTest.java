@@ -71,6 +71,6 @@ class ShortUrlApiTest {
     void architecturePageIsServedAtRoot() throws Exception {
         var page = get("/");
         assertThat(page.statusCode()).isEqualTo(200);
-        assertThat(page.body()).contains("URL shortener architecture");
+        assertThat(page.body()).contains("URL shortener architecture", "What I learned");
     }
 }
